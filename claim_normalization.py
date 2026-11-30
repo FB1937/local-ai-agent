@@ -44,15 +44,19 @@ def _is_structural_or_meta(text: str) -> tuple[bool, str | None]:
         return True, "empty"
     if markdown_heading:
         return True, "markdown_heading"
+    # Standalone list numbers are segmentation artifacts, not factual claims.
+    if re.fullmatch(r"\d{1,2}[.)]", value):
+        return True, "list_marker"
     if any(pattern.search(value) for pattern in _META_PATTERNS):
         return True, "answer_scaffolding"
     # Citation suffixes must not make a complete sentence look like a heading.
     value_without_citations = re.sub(r"\s*\[S\d+\](?:\s*\[S\d+\])*\s*$", "", value)
-    # Short, known section labels are filtered; ordinary short claims remain.
-    if len(value_without_citations) <= 100 and not re.search(
-        r"[.!?。！？]\s*$", value_without_citations
+    label_candidate = value_without_citations.strip("*_ ")
+    # Match a label as a whole, never a keyword embedded in a full sentence.
+    if len(label_candidate) <= 100 and not re.search(
+        r"[.!?。！？]\s*$", label_candidate
     ):
-        if value_without_citations.endswith(":") or _SECTION_LABEL_RE.search(value_without_citations):
+        if label_candidate.endswith(":") or _SECTION_LABEL_RE.fullmatch(label_candidate):
             return True, "section_label"
     return False, None
 
