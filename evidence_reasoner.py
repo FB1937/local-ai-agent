@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import defaultdict
 from typing import Literal
 
@@ -124,6 +125,7 @@ def reason_claim_evidence(
             "claim": claim.text,
             "evidence": {
                 "source_id": passage.source_id,
+                "source_type": passage.source_type,
                 "source_url": passage.source_url,
                 "location": passage.location,
                 "published_at": passage.published_at,
@@ -151,6 +153,10 @@ def reason_claim_evidence(
             if relation not in _ALLOWED_RELATIONS:
                 raise ValueError("unsupported relation label")
             reason = str(parsed_response.get("reason") or "모델이 판정 사유를 제공하지 않았습니다.")[:1000]
+            # Non-official sources cannot establish or refute claims explicitly scoped to official documentation.
+            if re.search(r"(?:공식|official)", claim.text, re.IGNORECASE) and passage.source_type.casefold() != "official" and relation in {"supports", "contradicts"}:
+                relation = "insufficient"
+                reason = ("출처 범위 불일치: 공식 자료에 관한 주장은 비공식 출처만으로 지지하거나 반박할 수 없습니다. " + reason)[:1000]
             output_links.append(link.model_copy(update={"relation": relation, "reason": reason}))
             assessed += 1
         except Exception as exc:
