@@ -55,6 +55,7 @@ class EvidencePassage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence_id: str = Field(pattern=r"^E\d+$")
     source_id: str = Field(pattern=r"^S\d+$")
+    source_type: str = "other"
     text: str = Field(min_length=1, max_length=2000)
     location: str
     source_url: str | None = None
@@ -200,6 +201,7 @@ def build_evidence_passages(
             passages.append(EvidencePassage(
                 evidence_id=f"E{len(passages) + 1}",
                 source_id=source.source_id,
+                source_type=source.source_type,
                 text=segment[:max_chars_per_passage],
                 location=f"sentence:{index}",
                 source_url=source.url,
