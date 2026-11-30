@@ -152,6 +152,29 @@ class ClaimNormalizationTests(unittest.TestCase):
         self.assertEqual(result["retrieval"]["excluded_claim_count"], 1)
         self.assertEqual(result["retrieval"]["excluded_claims"][0]["claim_id"], "C3")
 
+
+    def test_preserves_full_conclusion_sentence_and_excludes_heading_fragments(self):
+        claims = [
+            Claim(
+                claim_id="C1",
+                text="따라서, 공식 Python 배포 자료에 기반한 2026년 최신 안정 버전과 주요 변경 사항을 정리해 드릴 수는 없습니다.",
+            ),
+            Claim(claim_id="C2", text="**공식 출처의 부재**:"),
+            Claim(claim_id="C3", text="**검색 결과 내의 버전 정보**:"),
+            Claim(claim_id="C4", text="1."),
+            Claim(claim_id="C5", text="2."),
+            Claim(claim_id="C6", text="**결론**"),
+        ]
+        analysis = ClaimAnalysisResult(claims=claims, passages=[], links=[])
+
+        normalized, _, _, excluded = normalize_claim_analysis(analysis)
+
+        self.assertEqual([claim.claim_id for claim in normalized.claims], ["C1"])
+        self.assertEqual(
+            {item["reason"] for item in excluded},
+            {"section_label", "list_marker"},
+        )
+
     def test_rejects_non_positive_budget(self):
         with self.assertRaises(ValueError):
             normalize_claim_analysis(self._analysis(), max_links=0)
