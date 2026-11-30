@@ -294,3 +294,16 @@ Safety boundaries:
 Regression coverage added in `tests/test_m43_regressions.py` for numbered headings, numbered factual statements, compound-claim metadata preservation, opt-in same-source joint entailment, and default-off compatibility.
 
 Validation is pending GitHub Actions and user-side Windows/Ollama reruns. No PR has been merged and `main` is unchanged.
+
+
+### Live-run follow-up guardrails (2026-11-30)
+
+The M4.3 Windows/Ollama rerun showed that same-source composition can still over-upgrade visibly truncated fragments (for example, passages ending in "from which" and "will install"). It also showed a scope error: non-official sources such as a third-party guide or video were allowed to contradict a claim about what the **official Python documentation** contains.
+
+Follow-up changes:
+- Carry `EvidenceSource.source_type` into each `EvidencePassage`.
+- For claims explicitly scoped to official/공식 sources, a non-official passage is not allowed to produce either `supports` or `contradicts`; the pairwise result is conservatively downgraded to `insufficient` with a source-scope diagnostic.
+- Same-source joint composition rejects obvious incomplete fragments (trailing ellipses and dangling clause/preposition/auxiliary endings) before calling the semantic model.
+- Add regressions for non-official source scope and truncated same-source passages.
+
+This is a conservative heuristic, not a complete language parser. It does not establish that every passage is complete or that every authority-scope expression is detected. Re-run CI and the two local Ollama scenarios before accepting the behavior.
