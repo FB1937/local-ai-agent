@@ -38,6 +38,7 @@ class SemanticClaimSynthesisReport(BaseModel):
     assessed_count: int = 0
     unassessed_count: int = 0
     skipped_count: int = 0
+    same_source_joint_count: int = 0
     note: str = "LLM 결합 함의는 보조 판정이며 실패 시 결정론적 결과를 유지합니다."
 
 def _eligible_ids(item: ClaimEvidenceSynthesis) -> list[str]:
@@ -87,26 +88,38 @@ def _apply(
     baseline: ClaimEvidenceSynthesis,
     assessment: JointEntailmentAssessment,
     passages: dict,
+    *,
+    allow_same_source_joint_entailment: bool = False,
 ) -> ClaimEvidenceSynthesis:
     if not assessment.assessed or assessment.relation not in {"supports", "contradicts"}:
         return baseline
     selected = list(dict.fromkeys(assessment.evidence_ids))
-    if (
-        len(selected) < 2
-        or not set(selected).issubset(set(_eligible_ids(baseline)))
-        or _independent_source_count(selected, passages) < 2
-    ):
+    if len(selected) < 2 or not set(selected).issubset(set(_eligible_ids(baseline))):
         return baseline
+    source_count = _independent_source_count(selected, passages)
+    if source_count < 2:
+        if not allow_same_source_joint_entailment:
+            return baseline
+        normalized_texts = {
+            re.sub(r"\s+", " ", passages[evidence_id].text.casefold()).strip()
+            for evidence_id in selected if evidence_id in passages
+        }
+        if len(normalized_texts) < 2:
+            return baseline
+    premise_description = (
+        "서로 다른 출처의 근거" if source_count >= 2
+        else "동일 출처 내 서로 다른 구절"
+    )
     if assessment.relation == "supports":
         return baseline.model_copy(update={
             "status": "supported", "joint_supporting_evidence_ids": selected,
             "semantic_reason": assessment.reason,
-            "reason": f"여러 근거의 명시적 전제를 결합해 주장을 지지합니다. 근거: {', '.join(selected)}. {assessment.reason}",
+            "reason": f"{premise_description}에 명시된 전제를 결합해 주장을 지지합니다. 근거: {', '.join(selected)}. {assessment.reason}",
         })
     return baseline.model_copy(update={
         "status": "contradicted", "joint_contradicting_evidence_ids": selected,
         "semantic_reason": assessment.reason,
-        "reason": f"여러 근거의 명시적 전제를 결합해 주장을 반박합니다. 근거: {', '.join(selected)}. {assessment.reason}",
+        "reason": f"{premise_description}에 명시된 전제를 결합해 주장을 반박합니다. 근거: {', '.join(selected)}. {assessment.reason}",
     })
 
 _CONSISTENCY_SYSTEM = """You are a narrow conclusion classifier for an analyst's explanation.
@@ -168,6 +181,7 @@ def synthesize_claim_evidence_semantically(
     analysis: ClaimAnalysisResult | dict, *, baseline_report: ClaimSynthesisReport | None = None,
     ollama_url: str | None = None, model: str | None = None, timeout: int = 90,
     max_claims: int = 5, max_evidence_per_claim: int = 8, request_fn=None,
+    allow_same_source_joint_entailment: bool = False,
 ) -> tuple[ClaimSynthesisReport, SemanticClaimSynthesisReport]:
     if timeout < 1 or max_claims < 1 or max_evidence_per_claim < 2:
         raise ValueError("timeout/max_claims must be positive and max_evidence_per_claim must be >= 2")
@@ -180,13 +194,16 @@ def synthesize_claim_evidence_semantically(
     passages = {item.evidence_id: item for item in parsed.passages}
     updated = {item.claim_id: item for item in baseline.claims}
     assessments, assessed, unassessed, skipped = [], 0, 0, 0
+    same_source_joint_count = 0
     for item in baseline.claims:
         ids = _eligible_ids(item)
         if item.status != "insufficient" or len(ids) < 2:
             continue
-        # Joint upgrades are corroborative: evidence IDs alone do not prove
-        # independence. Require at least two distinct canonical source groups.
-        if _independent_source_count(ids, passages) < 2:
+        # Cross-source corroboration remains the default. The Stage-6 adapter
+        # may explicitly enable same-document premise composition: distinct
+        # passages from one source can jointly entail a compound claim, but do
+        # not count as independent corroboration.
+        if _independent_source_count(ids, passages) < 2 and not allow_same_source_joint_entailment:
             skipped += 1
             continue
         if assessed + unassessed >= max_claims:
@@ -251,7 +268,15 @@ def synthesize_claim_evidence_semantically(
                 evidence_ids=list(dict.fromkeys(evidence_ids)),
                 reason=analyst_reason,
             )
-            updated[item.claim_id] = _apply(item, assessment, passages)
+            updated[item.claim_id] = _apply(
+                item, assessment, passages,
+                allow_same_source_joint_entailment=allow_same_source_joint_entailment,
+            )
+            if (
+                updated[item.claim_id].status in {"supported", "contradicted"}
+                and _independent_source_count(assessment.evidence_ids, passages) == 1
+            ):
+                same_source_joint_count += 1
             assessed += 1
         except Exception as exc:
             assessment = JointEntailmentAssessment(
@@ -263,7 +288,8 @@ def synthesize_claim_evidence_semantically(
         assessments.append(assessment)
     return (
         ClaimSynthesisReport(claims=[updated[item.claim_id] for item in baseline.claims],
-                             note=baseline.note + " 의미 기반 결합 추론은 검증된 경우에만 별도 근거 ID와 함께 반영했습니다."),
+                             note=baseline.note + " 의미 기반 결합 추론은 검증된 경우에만 별도 근거 ID와 함께 반영했습니다. 동일 출처 내 복수 구절의 결합은 독립 출처의 교차 검증으로 계산하지 않습니다."),
         SemanticClaimSynthesisReport(claims=assessments, assessed_count=assessed,
-                                     unassessed_count=unassessed, skipped_count=skipped),
+                                     unassessed_count=unassessed, skipped_count=skipped,
+                                     same_source_joint_count=same_source_joint_count),
     )
