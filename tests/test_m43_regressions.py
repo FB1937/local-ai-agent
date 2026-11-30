@@ -137,5 +137,35 @@ class M43RegressionTests(unittest.TestCase):
         self.assertEqual(diagnostics.same_source_joint_count, 0)
 
 
+    def test_same_source_joint_opt_in_does_not_apply_to_non_compound_claims(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(claim_id="C1", text="단일 주장", atomicity="atomic")],
+            passages=[
+                EvidencePassage(
+                    evidence_id="E1", source_id="S1", source_group="same-doc",
+                    text="첫 번째 구절", location="p1",
+                ),
+                EvidencePassage(
+                    evidence_id="E2", source_id="S1", source_group="same-doc",
+                    text="두 번째 구절", location="p2",
+                ),
+            ],
+            links=[
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E1", relation="insufficient"),
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E2", relation="insufficient"),
+            ],
+        )
+        request = Mock()
+
+        report, diagnostics = synthesize_claim_evidence_semantically(
+            analysis, request_fn=request, allow_same_source_joint_entailment=True
+        )
+
+        request.assert_not_called()
+        self.assertEqual(report.claims[0].status, "insufficient")
+        self.assertEqual(diagnostics.skipped_count, 1)
+        self.assertEqual(diagnostics.same_source_joint_count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
