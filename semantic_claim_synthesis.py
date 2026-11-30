@@ -199,17 +199,21 @@ def synthesize_claim_evidence_semantically(
         ids = _eligible_ids(item)
         if item.status != "insufficient" or len(ids) < 2:
             continue
-        # Cross-source corroboration remains the default. The Stage-6 adapter
-        # may explicitly enable same-document premise composition: distinct
-        # passages from one source can jointly entail a compound claim, but do
-        # not count as independent corroboration.
-        if _independent_source_count(ids, passages) < 2 and not allow_same_source_joint_entailment:
+        claim = claims.get(item.claim_id)
+        source_count = _independent_source_count(ids, passages)
+        # Cross-source corroboration remains the default. Same-source premise
+        # composition is opt-in and restricted to claims flagged as compound;
+        # it is not counted as independent corroboration.
+        if source_count < 2 and (
+            not allow_same_source_joint_entailment
+            or claim is None
+            or claim.atomicity != "compound"
+        ):
             skipped += 1
             continue
         if assessed + unassessed >= max_claims:
             skipped += 1
             continue
-        claim = claims.get(item.claim_id)
         selected_ids = _select_ids_from_independent_groups(ids, passages, max_evidence_per_claim)
         selected = [passages[eid] for eid in selected_ids if eid in passages]
         try:
