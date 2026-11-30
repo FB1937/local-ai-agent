@@ -52,6 +52,19 @@ def _source_group_key(passage) -> str:
     return value.strip().casefold()
 
 
+def _looks_truncated_passage(text: str) -> bool:
+    """Conservatively reject obvious mid-clause fragments for same-source composition."""
+    value = re.sub(r"\s+", " ", (text or "")).strip()
+    if not value or value.endswith(("...", "…")):
+        return True
+    return bool(re.search(
+        r"\b(?:from which|such as|including|because|although|while|and|or|but|"
+        r"from|to|with|of|for|which|that|who|will|would|can|could|should|"
+        r"is|are|was|were|be|been|being|the|a|an|in|on|at|by|as)\s*[.!?,;:]*$",
+        value, re.IGNORECASE,
+    ))
+
+
 def _independent_source_count(evidence_ids: list[str], passages: dict) -> int:
     return len({
         _source_group_key(passages[evidence_id])
@@ -100,11 +113,14 @@ def _apply(
     if source_count < 2:
         if not allow_same_source_joint_entailment:
             return baseline
+        selected_passages = [passages[evidence_id] for evidence_id in selected if evidence_id in passages]
         normalized_texts = {
-            re.sub(r"\s+", " ", passages[evidence_id].text.casefold()).strip()
-            for evidence_id in selected if evidence_id in passages
+            re.sub(r"\s+", " ", passage.text.casefold()).strip()
+            for passage in selected_passages
         }
-        if len(normalized_texts) < 2:
+        if len(normalized_texts) < 2 or any(
+            _looks_truncated_passage(passage.text) for passage in selected_passages
+        ):
             return baseline
     premise_description = (
         "서로 다른 출처의 근거" if source_count >= 2
