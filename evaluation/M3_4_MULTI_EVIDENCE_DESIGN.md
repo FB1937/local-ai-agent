@@ -266,3 +266,31 @@ Limitations:
 - This does not correct pairwise semantic classification errors such as option-scope confusion. The `--without-pip` false-contradiction example remains a separate classifier/retrieval regression case.
 - CI does not exercise the local Ollama model. Windows live behavior, latency, and output quality remain unvalidated.
 - PR #16 is Draft/open and stacked on M4.1 PR #15; neither PR has been merged by this work.
+
+
+## M4.3 — Conservative compound-claim awareness and same-source joint premises
+
+M4.3 addresses two failure modes observed in 2026-11-30 live Ollama runs:
+
+1. Markdown section labels such as `**1. 개념과 배경**` were split at the ordinal period into non-factual fragments.
+2. A compound claim could be supported by two distinct passages from one official document, but the semantic joint-entailment gate required two independent source groups and skipped the assessment.
+
+Changes on `feat/m4-3-atomic-claim-joint-evidence`:
+
+- Sentence extraction now recognizes a line-leading numbered-list period and does not treat it as a sentence boundary.
+- Claim extraction records a conservative `atomicity` hint (`atomic`, `compound`, or `unknown`) and the detected connector markers. This is diagnostic metadata only: the original claim text is preserved and no automatic splitting or paraphrasing is performed.
+- Claim normalization recognizes bold numbered section headings only when the heading text matches a known short section label. Numbered factual sentences remain claims.
+- The semantic synthesis API adds an opt-in `allow_same_source_joint_entailment` setting. It defaults to false to preserve existing callers and is enabled by the Stage-6 adapter.
+- When enabled, two or more distinct, non-duplicate passages from the same source may jointly entail a compound claim. This is explicitly **not** counted as independent corroboration; diagnostics report `same_source_joint_count`, and the reason identifies same-source premise composition.
+- Existing cross-source joint reasoning remains supported. Same-source passages with identical normalized text remain ineligible.
+
+Safety boundaries:
+
+- This phase does not split compound claims or claim that heuristic atomicity detection is complete.
+- A same-source joint upgrade still requires the model to cite at least two supplied evidence IDs and pass the existing verdict/reason consistency audit.
+- The deterministic baseline remains authoritative when the model call, schema validation, provenance checks, or consistency audit fails.
+- `supported` remains an evidence-relation status, not factual certification.
+
+Regression coverage added in `tests/test_m43_regressions.py` for numbered headings, numbered factual statements, compound-claim metadata preservation, opt-in same-source joint entailment, and default-off compatibility.
+
+Validation is pending GitHub Actions and user-side Windows/Ollama reruns. No PR has been merged and `main` is unchanged.
