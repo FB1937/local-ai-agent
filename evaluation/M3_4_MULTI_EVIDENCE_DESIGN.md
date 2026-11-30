@@ -280,7 +280,7 @@ Changes on `feat/m4-3-atomic-claim-joint-evidence`:
 - Sentence extraction now recognizes a line-leading numbered-list period and does not treat it as a sentence boundary.
 - Claim extraction records a conservative `atomicity` hint (`atomic`, `compound`, or `unknown`) and the detected connector markers. This is diagnostic metadata only: the original claim text is preserved and no automatic splitting or paraphrasing is performed.
 - Claim normalization recognizes bold numbered section headings only when the heading text matches a known short section label. Numbered factual sentences remain claims.
-- The semantic synthesis API adds an opt-in `allow_same_source_joint_entailment` setting. It defaults to false to preserve existing callers and is enabled by the Stage-6 adapter.
+- The semantic synthesis API adds an opt-in `allow_same_source_joint_entailment` setting. It defaults to false to preserve existing callers and is enabled by the Stage-6 adapter only for Claims whose atomicity hint is `compound`.
 - When enabled, two or more distinct, non-duplicate passages from the same source may jointly entail a compound claim. This is explicitly **not** counted as independent corroboration; diagnostics report `same_source_joint_count`, and the reason identifies same-source premise composition.
 - Existing cross-source joint reasoning remains supported. Same-source passages with identical normalized text remain ineligible.
 
