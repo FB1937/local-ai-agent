@@ -232,6 +232,10 @@ def synthesize_claim_evidence_semantically(
             continue
         selected_ids = _select_ids_from_independent_groups(ids, passages, max_evidence_per_claim)
         selected = [passages[eid] for eid in selected_ids if eid in passages]
+        # Reject obvious incomplete fragments before spending a model call.
+        if source_count < 2 and any(_looks_truncated_passage(passage.text) for passage in selected):
+            skipped += 1
+            continue
         try:
             if claim is None or len(selected) < 2:
                 raise ValueError("claim or required passages are missing")
