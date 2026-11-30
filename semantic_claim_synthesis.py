@@ -1,6 +1,6 @@
 """Bounded LLM-assisted joint entailment; deterministic baseline remains authoritative on failure."""
 from __future__ import annotations
-import json, os
+import json, os, re
 from typing import Literal
 import requests
 from pydantic import BaseModel, ConfigDict, Field
