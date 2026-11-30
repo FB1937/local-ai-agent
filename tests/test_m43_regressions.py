@@ -7,6 +7,7 @@ from claim_analysis import (
     extract_cited_claims,
 )
 from claim_normalization import normalize_claim_analysis
+from evidence_reasoner import reason_claim_evidence
 from semantic_claim_synthesis import synthesize_claim_evidence_semantically
 
 
@@ -165,6 +166,36 @@ class M43RegressionTests(unittest.TestCase):
         self.assertEqual(report.claims[0].status, "insufficient")
         self.assertEqual(diagnostics.skipped_count, 1)
         self.assertEqual(diagnostics.same_source_joint_count, 0)
+
+
+    def test_same_source_joint_rejects_obviously_truncated_fragments(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(claim_id="C1", text="venv uses the invoked Python version and can be activated.", atomicity="compound")],
+            passages=[
+                EvidencePassage(evidence_id="E1", source_id="S1", source_group="same-doc", text="venv will install the Python version from which", location="p1"),
+                EvidencePassage(evidence_id="E2", source_id="S1", source_group="same-doc", text="For instance, executing the command with python3.12 will install", location="p2"),
+            ],
+            links=[ClaimEvidenceLink(claim_id="C1", evidence_id="E1", relation="insufficient"), ClaimEvidenceLink(claim_id="C1", evidence_id="E2", relation="insufficient")],
+        )
+        request = Mock()
+        report, diagnostics = synthesize_claim_evidence_semantically(analysis, request_fn=request, allow_same_source_joint_entailment=True)
+        request.assert_not_called()
+        self.assertEqual(report.claims[0].status, "insufficient")
+        self.assertEqual(diagnostics.skipped_count, 1)
+        self.assertEqual(diagnostics.same_source_joint_count, 0)
+
+    def test_nonofficial_source_cannot_contradict_official_scope_claim(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(claim_id="C1", text="Python 공식 문서는 가상환경 생성 명령을 권장합니다.")],
+            passages=[EvidencePassage(evidence_id="E1", source_id="S1", source_type="other", text="Create your first virtual environment using this command.", location="guide")],
+            links=[ClaimEvidenceLink(claim_id="C1", evidence_id="E1")],
+        )
+        request = Mock(return_value=FakeResponse(json.dumps({"relation": "contradicts", "reason": "비공식 가이드에 명령 예시가 있습니다."}, ensure_ascii=False)))
+        report = reason_claim_evidence(analysis, request_fn=request)
+        self.assertEqual(report.links[0].relation, "insufficient")
+        self.assertIn("출처 범위 불일치", report.links[0].reason)
+        prompt = request.call_args.kwargs["json"]["messages"][1]["content"]
+        self.assertIn('"source_type": "other"', prompt)
 
 
 if __name__ == "__main__":
