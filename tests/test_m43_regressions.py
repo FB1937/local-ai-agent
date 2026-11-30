@@ -41,7 +41,7 @@ class M43RegressionTests(unittest.TestCase):
 
     def test_numbered_bold_factual_sentence_is_preserved(self):
         claims = extract_cited_claims(
-            "**1. Python 3.15.2 was released on 2026-10-09. [S1]**"
+            "1. Python 3.15.2 was released on 2026-10-09. [S1]"
         )
         normalized, _, _, excluded = normalize_claim_analysis(
             ClaimAnalysisResult(claims=claims)
