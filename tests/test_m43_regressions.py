@@ -24,7 +24,7 @@ class FakeResponse:
 class M43RegressionTests(unittest.TestCase):
     def test_bold_numbered_heading_is_not_split_at_ordinal_period(self):
         answer = (
-            "**1. 개념과 배경**\\n"
+            "**1. 개념과 배경**\n"
             "Python 가상환경은 프로젝트별 패키지를 분리합니다. [S1]"
         )
         claims = extract_cited_claims(answer)
