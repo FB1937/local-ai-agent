@@ -1,0 +1,141 @@
+import json
+import unittest
+from unittest.mock import Mock
+
+from claim_analysis import (
+    Claim, ClaimAnalysisResult, ClaimEvidenceLink, EvidencePassage,
+    extract_cited_claims,
+)
+from claim_normalization import normalize_claim_analysis
+from semantic_claim_synthesis import synthesize_claim_evidence_semantically
+
+
+class FakeResponse:
+    def __init__(self, content):
+        self.content = content
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"message": {"content": self.content}}
+
+
+class M43RegressionTests(unittest.TestCase):
+    def test_bold_numbered_heading_is_not_split_at_ordinal_period(self):
+        answer = (
+            "**1. 개념과 배경**\\n"
+            "Python 가상환경은 프로젝트별 패키지를 분리합니다. [S1]"
+        )
+        claims = extract_cited_claims(answer)
+
+        self.assertEqual(len(claims), 2)
+        self.assertEqual(claims[0].text, "**1. 개념과 배경**")
+        self.assertEqual(claims[1].text, "Python 가상환경은 프로젝트별 패키지를 분리합니다. [S1]")
+
+        normalized, _, _, excluded = normalize_claim_analysis(
+            ClaimAnalysisResult(claims=claims)
+        )
+        self.assertEqual([claim.claim_id for claim in normalized.claims], ["C2"])
+        self.assertEqual(excluded[0]["reason"], "markdown_heading")
+
+    def test_numbered_bold_factual_sentence_is_preserved(self):
+        claims = extract_cited_claims(
+            "**1. Python 3.15.2 was released on 2026-10-09. [S1]**"
+        )
+        normalized, _, _, excluded = normalize_claim_analysis(
+            ClaimAnalysisResult(claims=claims)
+        )
+        self.assertEqual(len(normalized.claims), 1)
+        self.assertEqual(excluded, [])
+
+    def test_compound_claim_is_flagged_without_rewriting_original_text(self):
+        sentence = (
+            "생성 시에는 실행한 Python 버전을 기반으로 환경을 구축하고, "
+            "활성화 후에는 해당 환경의 패키지를 사용합니다."
+        )
+        claims = extract_cited_claims(sentence)
+
+        self.assertEqual(len(claims), 1)
+        self.assertEqual(claims[0].text, sentence)
+        self.assertEqual(claims[0].atomicity, "compound")
+        self.assertIn("korean_clause_link", claims[0].atomicity_markers)
+
+    def test_same_source_distinct_passages_can_jointly_entail_when_opted_in(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(
+                claim_id="C1",
+                text="Python 3.12 가상환경은 실행한 인터프리터 버전을 사용하고 생성 후 활성화할 수 있다.",
+                atomicity="compound",
+            )],
+            passages=[
+                EvidencePassage(
+                    evidence_id="E1", source_id="S1", source_group="python-docs",
+                    text="python3.12 -m venv creates an environment using Python 3.12.",
+                    location="section:create",
+                ),
+                EvidencePassage(
+                    evidence_id="E2", source_id="S1", source_group="python-docs",
+                    text="Once created, you may activate the virtual environment.",
+                    location="section:activate",
+                ),
+            ],
+            links=[
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E1", relation="insufficient"),
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E2", relation="insufficient"),
+            ],
+        )
+        request = Mock(side_effect=[
+            FakeResponse(json.dumps({
+                "relation": "supports",
+                "evidence_ids": ["E1", "E2"],
+                "reason": "서로 다른 두 구절의 명시적 내용을 결합하면 복합 주장을 지지합니다.",
+            }, ensure_ascii=False)),
+            FakeResponse(json.dumps({"reason_relation": "supports"})),
+        ])
+
+        report, diagnostics = synthesize_claim_evidence_semantically(
+            analysis,
+            request_fn=request,
+            allow_same_source_joint_entailment=True,
+        )
+
+        self.assertEqual(report.claims[0].status, "supported")
+        self.assertEqual(report.claims[0].joint_supporting_evidence_ids, ["E1", "E2"])
+        self.assertEqual(report.claims[0].independent_support_group_count, 0)
+        self.assertEqual(report.claims[0].source_lineage_status, "single_source_group")
+        self.assertEqual(diagnostics.same_source_joint_count, 1)
+        self.assertEqual(diagnostics.assessed_count, 1)
+
+    def test_same_source_joint_entailment_remains_disabled_by_default(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(claim_id="C1", text="두 전제를 결합해야 하는 주장")],
+            passages=[
+                EvidencePassage(
+                    evidence_id="E1", source_id="S1", source_group="same-doc",
+                    text="첫 번째 전제", location="p1",
+                ),
+                EvidencePassage(
+                    evidence_id="E2", source_id="S1", source_group="same-doc",
+                    text="두 번째 전제", location="p2",
+                ),
+            ],
+            links=[
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E1", relation="insufficient"),
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E2", relation="insufficient"),
+            ],
+        )
+        request = Mock()
+
+        report, diagnostics = synthesize_claim_evidence_semantically(
+            analysis, request_fn=request
+        )
+
+        request.assert_not_called()
+        self.assertEqual(report.claims[0].status, "insufficient")
+        self.assertEqual(diagnostics.skipped_count, 1)
+        self.assertEqual(diagnostics.same_source_joint_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
