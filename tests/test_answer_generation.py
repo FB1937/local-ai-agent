@@ -109,6 +109,10 @@ class AnswerGenerationStabilityTests(unittest.TestCase):
         self.assertGreater(result["attempts"][0]["thinking_characters"], 0)
         self.assertEqual(result["attempts"][0]["content_characters"], 0)
         self.assertEqual(result["attempts"][1]["content_characters"], 5)
+        self.assertEqual(result["attempts"][0]["prompt_eval_count"], 50)
+        self.assertGreater(result["attempts"][0]["prompt_characters"], 0)
+        self.assertGreater(result["attempts"][0]["system_prompt_characters"], 0)
+        self.assertGreater(result["attempts"][0]["user_prompt_characters"], 0)
         second_payload = post.call_args_list[1].kwargs["json"]
         self.assertIs(second_payload["think"], False)
 
