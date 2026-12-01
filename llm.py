@@ -303,6 +303,11 @@ def generate_answer_result(question, search_results=None, route="SEARCH",
         attempts.append({
             "attempt": attempt_number + 1,
             "characters": len(current["answer"]),
+            # Character counts are cheap diagnostics; prompt_eval_count below
+            # is the authoritative tokenizer count reported by Ollama.
+            "system_prompt_characters": len(system_prompt),
+            "user_prompt_characters": len(user_prompt),
+            "prompt_characters": len(system_prompt) + len(user_prompt),
             "content_characters": current.get("content_characters", len(current["answer"])),
             "thinking_characters": current.get("thinking_characters", 0),
             "eval_count": current.get("eval_count"),
