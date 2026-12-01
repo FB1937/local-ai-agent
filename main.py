@@ -134,7 +134,12 @@ def main():
                 f"  시도 {attempt.get('attempt')}: "
                 f"content {attempt.get('content_characters', 0)}자 / "
                 f"thinking {attempt.get('thinking_characters', 0)}자 / "
-                f"출력 토큰 {attempt.get('eval_count')} / "
+                f"입력 토큰 {attempt.get('prompt_eval_count')} / "
+                f"출력 토큰 {attempt.get('eval_count')} "
+                f"(thinking token {attempt.get('thinking_token_count')}) / "
+                f"프롬프트 {attempt.get('prompt_characters')}자 "
+                f"(system {attempt.get('system_prompt_characters')}자, "
+                f"user {attempt.get('user_prompt_characters')}자) / "
                 f"num_predict {attempt.get('num_predict')} / "
                 f"종료 {attempt.get('done_reason')}"
             )
