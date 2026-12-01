@@ -101,6 +101,18 @@ def main():
         print("=" * 64)
         print(response["display_answer"])
 
+        completeness = response.get("answer_completeness", {})
+        if completeness.get("enabled"):
+            print("\\n[답변 완성도 진단] " + completeness.get("status", "unknown"))
+            for step in completeness.get("required_steps", []):
+                state = "확인" if step.get("covered") else "누락"
+                print(f"  - {step.get('label')}: {state}")
+            for step in completeness.get("optional_steps", []):
+                state = "확인" if step.get("covered") else "미포함(선택)"
+                print(f"  - {step.get('label')}: {state}")
+            if completeness.get("note"):
+                print("  " + completeness["note"])
+
         results = execution.get("results", [])
         if results:
             print("\n[참고 자료]")
