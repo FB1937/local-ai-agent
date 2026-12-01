@@ -56,3 +56,18 @@ python -m unittest discover -s tests -v
 - Current checker is limited to Python `venv`; it does not cover other procedural domains.
 - The first slice does not yet extract arbitrary user requirements or assess answer-level citation coverage.
 - Do not make this blocking until false-positive/false-negative behavior is evaluated on a broader manually labelled set.
+
+
+## Generation truncation investigation (2026-12-01)
+
+A user-run HYBRID request ended with `done_reason=length` on both attempts. The first attempt used the model-default thinking mode; the retry disabled thinking and reduced answer scope, but retained the same `num_predict` value. The retry still ended after a short visible answer.
+
+The generator already captured Ollama's `prompt_eval_count` and optional `thinking_eval_count` in attempt metadata, but the CLI did not print them. Therefore the live logs could not distinguish output-token exhaustion from a prompt/context-window constraint.
+
+A follow-up diagnostic change exposes:
+- Ollama-reported prompt token count (`prompt_eval_count`).
+- Output/thinking token counts.
+- System, user, and combined prompt character counts (rough size indicators only).
+- Existing `num_predict` and `done_reason` values.
+
+No token budget, context size, retry policy, model options, or answer-generation behavior is changed by this instrumentation. The next local run should also inspect `ollama ps` (loaded context length) and compare it with `prompt_eval_count`. Do not increase `num_predict` or force `num_ctx` until these measurements identify the limiting resource.
