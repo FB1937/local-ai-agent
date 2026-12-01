@@ -5,6 +5,7 @@ from m3_response_grounding import evaluate_response_claims
 from evidence_models import EvidenceBundle, EvidenceSource
 from llm import generate_answer_result
 from answer_validator import validate_answer, append_validation_notice
+from answer_completeness import assess_answer_completeness
 
 
 def _validate_sources(results: list, assessment: dict) -> tuple[list[dict], list[str]]:
@@ -59,6 +60,7 @@ def generate_response(question: str, execution: dict, route: str,
         route=route,
         evidence_contract_errors=evidence_contract_errors,
     )
+    completeness = assess_answer_completeness(question, answer)
     m3_enabled = os.getenv("ENABLE_M3_CLAIM_GROUNDING", "0").strip().lower() in {
         "1", "true", "yes", "on",
     }
@@ -141,6 +143,7 @@ def generate_response(question: str, execution: dict, route: str,
         "validation": validation,
         "semantic_verification": semantic_review,
         "claim_evidence_review": m3_review,
+        "answer_completeness": completeness,
         # Never propagate an unsupported generated answer into conversation
         # memory or downstream stages as if it were a trusted assistant turn.
         "answer": "" if unsupported_claims or m3_blocked else answer,
