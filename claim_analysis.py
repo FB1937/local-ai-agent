@@ -288,6 +288,7 @@ def retrieve_claim_evidence_passages(
                 passages.append(EvidencePassage(
                     evidence_id=f"E{len(passages) + 1}",
                     source_id=source.source_id,
+                    source_type=source.source_type,
                     text=item["text"][:2000],
                     location=f"sentence:{item.get('segment_index', 0) + 1}",
                     source_url=source.url,
