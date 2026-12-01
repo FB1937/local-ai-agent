@@ -6,6 +6,7 @@ from claim_analysis import (
     build_evidence_passages,
     extract_cited_claims,
     map_claims_to_cited_passages,
+    retrieve_claim_evidence_passages,
 )
 
 
@@ -32,6 +33,22 @@ class ClaimAnalysisTests(unittest.TestCase):
         self.assertEqual(passages[0].location, "sentence:1")
         self.assertEqual(passages[0].published_at, "2026-01-01")
         self.assertEqual(passages[1].location, "sentence:2")
+
+    def test_claim_specific_retrieval_preserves_source_type(self):
+        claims = extract_cited_claims("Python 공식 문서는 venv 사용을 권장합니다. [S1]")
+        passages, unmapped = retrieve_claim_evidence_passages(
+            claims,
+            [{
+                "source_id": "S1",
+                "source_type": "official",
+                "url": "https://docs.python.org/3/library/venv.html",
+                "extracted_text": "The use of venv is now recommended for creating virtual environments.",
+            }],
+            semantic_enabled=False,
+        )
+        self.assertEqual(unmapped, [])
+        self.assertTrue(passages)
+        self.assertTrue(all(passage.source_type == "official" for passage in passages))
 
     def test_prefers_extracted_text_over_search_snippet(self):
         passages = build_evidence_passages([{
