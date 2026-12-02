@@ -62,6 +62,48 @@ class M43RegressionTests(unittest.TestCase):
         self.assertEqual(claims[0].atomicity, "compound")
         self.assertIn("korean_clause_link", claims[0].atomicity_markers)
 
+    def test_compound_pairwise_support_requires_joint_entailment(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(
+                claim_id="C1",
+                text="Python venv는 버전 권장 사항과 현재 공식 문서의 사용 방법을 모두 설명한다.",
+                atomicity="compound",
+            )],
+            passages=[
+                EvidencePassage(
+                    evidence_id="E1", source_id="S1", source_group="python-docs",
+                    text="The use of venv is now recommended for creating virtual environments.",
+                    location="recommendation",
+                ),
+                EvidencePassage(
+                    evidence_id="E2", source_id="S1", source_group="python-docs",
+                    text="The venv module supports creating lightweight virtual environments.",
+                    location="overview",
+                ),
+            ],
+            links=[
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E1", relation="supports"),
+                ClaimEvidenceLink(claim_id="C1", evidence_id="E2", relation="insufficient"),
+            ],
+        )
+        request = Mock(return_value=FakeResponse(json.dumps({
+            "relation": "insufficient",
+            "evidence_ids": ["E1", "E2"],
+            "reason": "두 구절을 함께 보아도 복합 주장의 모든 요소를 입증하지 못합니다.",
+        }, ensure_ascii=False)))
+
+        report, diagnostics = synthesize_claim_evidence_semantically(
+            analysis,
+            request_fn=request,
+            allow_same_source_joint_entailment=True,
+        )
+
+        self.assertEqual(report.claims[0].status, "insufficient")
+        self.assertIn("공동 함의", report.claims[0].reason)
+        self.assertEqual(diagnostics.assessed_count, 1)
+        self.assertEqual(diagnostics.unassessed_count, 0)
+        self.assertEqual(request.call_count, 1)
+
     def test_same_source_distinct_passages_can_jointly_entail_when_opted_in(self):
         analysis = ClaimAnalysisResult(
             claims=[Claim(
