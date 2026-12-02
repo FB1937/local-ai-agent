@@ -160,11 +160,11 @@ def reason_claim_evidence(
             reason = str(parsed_response.get("reason") or "모델이 판정 사유를 제공하지 않았습니다.")[:1000]
             # A predecessor tool's historical recommendation does not refute its successor's later recommendation.
             historical_predecessor = (
-                re.search(r"\\bpyvenv\\b", passage.text, re.IGNORECASE)
+                re.search(r"\bpyvenv\b", passage.text, re.IGNORECASE)
                 and re.search(r"(?:recommended tool|권장(?:되던|하는) 도구)", passage.text, re.IGNORECASE)
                 and re.search(r"(?:deprecated|removed|replaced|대체)", passage.text, re.IGNORECASE)
-                and re.search(r"(?:3\\.5|version 3\\.5|3\\.6|version 3\\.6|3\\.8|version 3\\.8)", passage.text, re.IGNORECASE)
-                and re.search(r"(?:\\bvenv\\b).*(?:3\\.5|version 3\\.5)|(?:3\\.5|version 3\\.5).*\\bvenv\\b", claim.text, re.IGNORECASE)
+                and re.search(r"(?:3\.5|version 3\.5|3\.6|version 3\.6|3\.8|version 3\.8)", passage.text, re.IGNORECASE)
+                and re.search(r"(?:\bvenv\b).*(?:3\.5|version 3\.5)|(?:3\.5|version 3\.5).*\bvenv\b", claim.text, re.IGNORECASE)
             )
             if historical_predecessor and relation == "contradicts":
                 relation = "insufficient"
