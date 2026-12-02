@@ -184,6 +184,23 @@ class M43RegressionTests(unittest.TestCase):
         self.assertEqual(diagnostics.skipped_count, 1)
         self.assertEqual(diagnostics.same_source_joint_count, 0)
 
+    def test_historical_pyvenv_recommendation_does_not_contradict_venv_since_35(self):
+        analysis = ClaimAnalysisResult(
+            claims=[Claim(claim_id="C1", text="Python 공식 문서는 Python 3.5부터 venv 사용을 권장합니다.")],
+            passages=[EvidencePassage(
+                evidence_id="E1", source_id="S1", source_type="official",
+                text="pyvenv was the recommended tool for creating virtual environments. Deprecated since version 3.6, removed in version 3.8; it was replaced in 3.5 by executing venv directly.",
+                location="history",
+            )],
+            links=[ClaimEvidenceLink(claim_id="C1", evidence_id="E1")],
+        )
+        request = Mock(return_value=FakeResponse(json.dumps({
+            "relation": "contradicts", "reason": "pyvenv was recommended, not venv."
+        })))
+        result = reason_claim_evidence(analysis, request_fn=request)
+        self.assertEqual(result.links[0].relation, "insufficient")
+        self.assertIn("시간 범위 불일치", result.links[0].reason)
+
     def test_nonofficial_source_cannot_contradict_official_scope_claim(self):
         analysis = ClaimAnalysisResult(
             claims=[Claim(claim_id="C1", text="Python 공식 문서는 가상환경 생성 명령을 권장합니다.")],
