@@ -323,3 +323,5 @@ Follow-up change:
 Regression: `test_compound_pairwise_support_requires_joint_entailment` simulates one pairwise-supported and one insufficient passage, then verifies that joint insufficiency keeps the compound Claim at `insufficient`.
 
 Validation is pending CI and a local Ollama rerun. This is a conservative heuristic dependent on atomicity hints; it is not a complete atomic-claim decomposition system.
+
+CI follow-up for the compound-claim partial-support guard: GitHub Actions run [46909499777](https://github.com/FB1937/local-ai-agent/actions/runs/46909499777) on commit `d59089b4e924f384677407ae5ec5837179570ccb` completed successfully; all **235 Python unit tests passed**. Local Windows/Ollama validation is still pending.
