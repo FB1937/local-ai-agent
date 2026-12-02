@@ -18,7 +18,7 @@ _META_PATTERNS = (
     re.compile(r"^(?:먼저|다음으로|마지막으로)\s*(?:살펴보겠습니다|확인하겠습니다|정리하겠습니다)"),
 )
 _SECTION_LABEL_RE = re.compile(
-    r"(?:주요\s*변경\s*사항|주요\s*내용|개요|결론|요약|정리|참고|"
+    r"(?:주요\s*변경\s*사항|주요\s*내용|개요|개념과\s*배경|개념|배경|생성\s*방법|사용\s*방법|확인\s*한\s*사실|검색\s*결과|결론|요약|정리|참고|"
     r"권장\s*방법|사용법|장점|단점|원인|이유|"
     r"overview|summary|conclusion|key points|major changes|references|results)",
     re.IGNORECASE,
@@ -34,6 +34,15 @@ def _clean_prefix(text: str) -> tuple[str, bool]:
     value = (text or "").strip()
     heading = bool(_HEADING_RE.match(value))
     value = _HEADING_RE.sub("", value).strip()
+
+    # A bold numbered section title is a heading, but a numbered factual
+    # sentence must remain a claim. Require a known short section-label phrase.
+    bold_numbered = re.fullmatch(r"(?:\*\*|__)\s*(\d{1,2}[.)]\s+.+?)\s*(?:\*\*|__)", value)
+    if bold_numbered:
+        numbered_title = re.sub(r"^\d{1,2}[.)]\s+", "", bold_numbered.group(1)).strip()
+        if _SECTION_LABEL_RE.fullmatch(numbered_title):
+            return value, True
+
     value = _LIST_PREFIX_RE.sub("", value).strip()
     return value, heading
 

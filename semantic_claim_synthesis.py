@@ -1,6 +1,6 @@
 """Bounded LLM-assisted joint entailment; deterministic baseline remains authoritative on failure."""
 from __future__ import annotations
-import json, os
+import json, os, re
 from typing import Literal
 import requests
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,6 +38,7 @@ class SemanticClaimSynthesisReport(BaseModel):
     assessed_count: int = 0
     unassessed_count: int = 0
     skipped_count: int = 0
+    same_source_joint_count: int = 0
     note: str = "LLM 결합 함의는 보조 판정이며 실패 시 결정론적 결과를 유지합니다."
 
 def _eligible_ids(item: ClaimEvidenceSynthesis) -> list[str]:
@@ -49,6 +50,19 @@ def _source_group_key(passage) -> str:
     """Return the strongest available identity for the underlying source."""
     value = passage.canonical_source_id or passage.source_group or passage.source_id
     return value.strip().casefold()
+
+
+def _looks_truncated_passage(text: str) -> bool:
+    """Conservatively reject obvious mid-clause fragments for same-source composition."""
+    value = re.sub(r"\s+", " ", (text or "")).strip()
+    if not value or value.endswith(("...", "…")):
+        return True
+    return bool(re.search(
+        r"\b(?:from which|such as|including|because|although|while|and|or|but|"
+        r"from|to|with|of|for|which|that|who|will|would|can|could|should|"
+        r"is|are|was|were|be|been|being|the|a|an|in|on|at|by|as)\s*[.!?,;:]*$",
+        value, re.IGNORECASE,
+    ))
 
 
 def _independent_source_count(evidence_ids: list[str], passages: dict) -> int:
@@ -87,26 +101,43 @@ def _apply(
     baseline: ClaimEvidenceSynthesis,
     assessment: JointEntailmentAssessment,
     passages: dict,
+    *,
+    allow_same_source_joint_entailment: bool = False,
+    allowed_evidence_ids: list[str] | None = None,
 ) -> ClaimEvidenceSynthesis:
     if not assessment.assessed or assessment.relation not in {"supports", "contradicts"}:
         return baseline
     selected = list(dict.fromkeys(assessment.evidence_ids))
-    if (
-        len(selected) < 2
-        or not set(selected).issubset(set(_eligible_ids(baseline)))
-        or _independent_source_count(selected, passages) < 2
-    ):
+    eligible_ids = allowed_evidence_ids if allowed_evidence_ids is not None else _eligible_ids(baseline)
+    if len(selected) < 2 or not set(selected).issubset(set(eligible_ids)):
         return baseline
+    source_count = _independent_source_count(selected, passages)
+    if source_count < 2:
+        if not allow_same_source_joint_entailment:
+            return baseline
+        selected_passages = [passages[evidence_id] for evidence_id in selected if evidence_id in passages]
+        normalized_texts = {
+            re.sub(r"\s+", " ", passage.text.casefold()).strip()
+            for passage in selected_passages
+        }
+        if len(normalized_texts) < 2 or any(
+            _looks_truncated_passage(passage.text) for passage in selected_passages
+        ):
+            return baseline
+    premise_description = (
+        "서로 다른 출처의 근거" if source_count >= 2
+        else "동일 출처 내 서로 다른 구절"
+    )
     if assessment.relation == "supports":
         return baseline.model_copy(update={
             "status": "supported", "joint_supporting_evidence_ids": selected,
             "semantic_reason": assessment.reason,
-            "reason": f"여러 근거의 명시적 전제를 결합해 주장을 지지합니다. 근거: {', '.join(selected)}. {assessment.reason}",
+            "reason": f"{premise_description}에 명시된 전제를 결합해 주장을 지지합니다. 근거: {', '.join(selected)}. {assessment.reason}",
         })
     return baseline.model_copy(update={
         "status": "contradicted", "joint_contradicting_evidence_ids": selected,
         "semantic_reason": assessment.reason,
-        "reason": f"여러 근거의 명시적 전제를 결합해 주장을 반박합니다. 근거: {', '.join(selected)}. {assessment.reason}",
+        "reason": f"{premise_description}에 명시된 전제를 결합해 주장을 반박합니다. 근거: {', '.join(selected)}. {assessment.reason}",
     })
 
 _CONSISTENCY_SYSTEM = """You are a narrow conclusion classifier for an analyst's explanation.
@@ -168,6 +199,7 @@ def synthesize_claim_evidence_semantically(
     analysis: ClaimAnalysisResult | dict, *, baseline_report: ClaimSynthesisReport | None = None,
     ollama_url: str | None = None, model: str | None = None, timeout: int = 90,
     max_claims: int = 5, max_evidence_per_claim: int = 8, request_fn=None,
+    allow_same_source_joint_entailment: bool = False,
 ) -> tuple[ClaimSynthesisReport, SemanticClaimSynthesisReport]:
     if timeout < 1 or max_claims < 1 or max_evidence_per_claim < 2:
         raise ValueError("timeout/max_claims must be positive and max_evidence_per_claim must be >= 2")
@@ -180,21 +212,57 @@ def synthesize_claim_evidence_semantically(
     passages = {item.evidence_id: item for item in parsed.passages}
     updated = {item.claim_id: item for item in baseline.claims}
     assessments, assessed, unassessed, skipped = [], 0, 0, 0
+    same_source_joint_count = 0
     for item in baseline.claims:
-        ids = _eligible_ids(item)
-        if item.status != "insufficient" or len(ids) < 2:
+        claim = claims.get(item.claim_id)
+        is_compound = claim is not None and claim.atomicity == "compound"
+        candidate_baseline = item
+        if is_compound and item.status in {"supported", "insufficient"}:
+            # A pairwise support label may cover only one clause of a compound
+            # claim. Require a bounded joint-entailment check before retaining
+            # claim-level support; on skip/failure remain conservative.
+            duplicate_ids = {value for group in item.duplicate_groups for value in group}
+            ids = list(dict.fromkeys(
+                item.supporting_evidence_ids + item.insufficient_evidence_ids
+            ))
+            ids = [evidence_id for evidence_id in ids if evidence_id not in duplicate_ids]
+            candidate_baseline = item.model_copy(update={
+                "status": "insufficient",
+                "reason": (
+                    "복합 Claim은 개별 근거 하나의 지지만으로 전체 주장을 확정하지 않고 "
+                    "복수 근거의 공동 함의를 확인해야 합니다."
+                ),
+            })
+            if item.status == "supported":
+                updated[item.claim_id] = candidate_baseline
+        else:
+            ids = _eligible_ids(item)
+            if item.status != "insufficient":
+                continue
+        if len(ids) < 2:
+            if is_compound:
+                skipped += 1
             continue
-        # Joint upgrades are corroborative: evidence IDs alone do not prove
-        # independence. Require at least two distinct canonical source groups.
-        if _independent_source_count(ids, passages) < 2:
+        source_count = _independent_source_count(ids, passages)
+        # Cross-source corroboration remains the default. Same-source premise
+        # composition is opt-in and restricted to claims flagged as compound;
+        # it is not counted as independent corroboration.
+        if source_count < 2 and (
+            not allow_same_source_joint_entailment
+            or claim is None
+            or claim.atomicity != "compound"
+        ):
             skipped += 1
             continue
         if assessed + unassessed >= max_claims:
             skipped += 1
             continue
-        claim = claims.get(item.claim_id)
         selected_ids = _select_ids_from_independent_groups(ids, passages, max_evidence_per_claim)
         selected = [passages[eid] for eid in selected_ids if eid in passages]
+        # Reject obvious incomplete fragments before spending a model call.
+        if source_count < 2 and any(_looks_truncated_passage(passage.text) for passage in selected):
+            skipped += 1
+            continue
         try:
             if claim is None or len(selected) < 2:
                 raise ValueError("claim or required passages are missing")
@@ -251,7 +319,16 @@ def synthesize_claim_evidence_semantically(
                 evidence_ids=list(dict.fromkeys(evidence_ids)),
                 reason=analyst_reason,
             )
-            updated[item.claim_id] = _apply(item, assessment, passages)
+            updated[item.claim_id] = _apply(
+                candidate_baseline, assessment, passages,
+                allow_same_source_joint_entailment=allow_same_source_joint_entailment,
+                allowed_evidence_ids=ids,
+            )
+            if (
+                updated[item.claim_id].status in {"supported", "contradicted"}
+                and _independent_source_count(assessment.evidence_ids, passages) == 1
+            ):
+                same_source_joint_count += 1
             assessed += 1
         except Exception as exc:
             assessment = JointEntailmentAssessment(
@@ -263,7 +340,8 @@ def synthesize_claim_evidence_semantically(
         assessments.append(assessment)
     return (
         ClaimSynthesisReport(claims=[updated[item.claim_id] for item in baseline.claims],
-                             note=baseline.note + " 의미 기반 결합 추론은 검증된 경우에만 별도 근거 ID와 함께 반영했습니다."),
+                             note=baseline.note + " 의미 기반 결합 추론은 검증된 경우에만 별도 근거 ID와 함께 반영했습니다. 동일 출처 내 복수 구절의 결합은 독립 출처의 교차 검증으로 계산하지 않습니다."),
         SemanticClaimSynthesisReport(claims=assessments, assessed_count=assessed,
-                                     unassessed_count=unassessed, skipped_count=skipped),
+                                     unassessed_count=unassessed, skipped_count=skipped,
+                                     same_source_joint_count=same_source_joint_count),
     )

@@ -182,6 +182,12 @@ def main():
                         f"{metrics.get('available_link_count', 0)}개 연결, "
                         f"예산 초과 {metrics.get('budget_skipped_count', 0)}개"
                     )
+                if stage_name == "semantic" and metrics.get("same_source_joint_count"):
+                    print(
+                        f"    동일 출처 내 복수 구절 결합 판정: "
+                        f"{metrics.get('same_source_joint_count', 0)}개 "
+                        "(독립 출처 교차 검증과 별도)"
+                    )
         retrieval = m3.get("retrieval", {})
         if retrieval:
             print(
@@ -210,6 +216,13 @@ def main():
                     f"구절 {item.get('passage_count', 0)} / 연결 {item.get('linked_passage_count', 0)} / "
                     f"검색 방식 {','.join(item.get('retrieval_methods', [])) or '없음'}"
                 )
+                atomicity = item.get("atomicity")
+                markers = item.get("atomicity_markers", [])
+                if atomicity:
+                    print(
+                        f"      Claim 구조: {atomicity}"
+                        + (f" / 표식 {','.join(markers)}" if markers else "")
+                    )
                 claim_text = " ".join(str(item.get("text", "")).split())
                 if claim_text:
                     print(f"      주장: {claim_text[:320]}")

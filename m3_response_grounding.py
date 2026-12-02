@@ -60,6 +60,8 @@ def evaluate_response_claims(
                 "claim_id": claim.claim_id,
                 "text": claim.text,
                 "importance": claim.importance,
+                "atomicity": claim.atomicity,
+                "atomicity_markers": list(claim.atomicity_markers),
                 "cited_source_ids": list(claim.cited_source_ids),
                 "passage_count": len(claim_passages),
                 "linked_passage_count": len(claim_links),
@@ -174,6 +176,7 @@ def evaluate_response_claims(
             max_evidence_per_claim=max_evidence_per_claim,
             timeout=timeout,
             request_fn=request_fn,
+            allow_same_source_joint_entailment=True,
         )
         timings["semantic_synthesis"] = perf_counter() - step
 
@@ -204,6 +207,7 @@ def evaluate_response_claims(
                 "assessed_count": semantic.assessed_count,
                 "unassessed_count": semantic.unassessed_count,
                 "skipped_count": semantic.skipped_count,
+                "same_source_joint_count": semantic.same_source_joint_count,
                 "claim_budget": max_semantic_claims,
                 "evidence_per_claim_limit": max_evidence_per_claim,
             },
@@ -238,7 +242,8 @@ def evaluate_response_claims(
             },
             "semantic": {
                 "assessed_count": 0, "unassessed_count": 0,
-                "skipped_count": 0, "claim_budget": max_semantic_claims,
+                "skipped_count": 0, "same_source_joint_count": 0,
+                "claim_budget": max_semantic_claims,
                 "evidence_per_claim_limit": max_evidence_per_claim,
             },
             "timings_seconds": timings,

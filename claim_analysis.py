@@ -40,6 +40,8 @@ class Claim(BaseModel):
     claim_id: str = Field(pattern=r"^C\d+$")
     text: str = Field(min_length=1, max_length=4000)
     importance: Importance = "normal"
+    atomicity: Literal["atomic", "compound", "unknown"] = "unknown"
+    atomicity_markers: list[str] = Field(default_factory=list)
     qualifiers: list[str] = Field(default_factory=list)
     cited_source_ids: list[str] = Field(default_factory=list)
 
@@ -53,6 +55,7 @@ class EvidencePassage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     evidence_id: str = Field(pattern=r"^E\d+$")
     source_id: str = Field(pattern=r"^S\d+$")
+    source_type: str = "other"
     text: str = Field(min_length=1, max_length=2000)
     location: str
     source_url: str | None = None
@@ -96,6 +99,24 @@ class ClaimAnalysisResult(BaseModel):
         return self
 
 
+def _is_numbered_item_period(text: str, index: int) -> bool:
+    """Avoid treating a line-leading Markdown list marker dot as sentence end."""
+    line_start = text.rfind("\n", 0, index) + 1
+    prefix = text[line_start:index + 1]
+    return bool(re.fullmatch(r"\s*(?:(?:\*\*|__)\s*)?\d{1,2}\.(?:\s*(?:\*\*|__))?", prefix))
+
+
+def _detect_atomicity(text: str) -> tuple[str, list[str]]:
+    """Flag likely multi-proposition sentences without rewriting or splitting them."""
+    patterns = (
+        ("semicolon", r"[;；]"),
+        ("korean_clause_link", r"(?:하고|하며|면서|지만|뿐 아니라|뿐만 아니라)"),
+        ("discourse_connector", r"(?:,\s*(?:그리고|또한|반면)|(?:그리고|또한|반면)\s)"),
+    )
+    markers = [name for name, pattern in patterns if re.search(pattern, text or "")]
+    return ("compound", markers) if markers else ("atomic", [])
+
+
 def _split_answer_sentences(answer: str) -> list[str]:
     text = answer or ""
     sentences: list[str] = []
@@ -103,6 +124,9 @@ def _split_answer_sentences(answer: str) -> list[str]:
     while index < len(text):
         char = text[index]
         if char in ".!?。！？":
+            if char == "." and _is_numbered_item_period(text, index):
+                index += 1
+                continue
             if char == "." and index > 0 and index + 1 < len(text):
                 if text[index - 1].isdigit() and text[index + 1].isdigit():
                     index += 1
@@ -149,6 +173,8 @@ def extract_cited_claims(answer: str) -> list[Claim]:
             claim_id=f"C{len(claims) + 1}",
             text=sentence,
             cited_source_ids=list(dict.fromkeys(_CITATION_RE.findall(sentence))),
+            atomicity=_detect_atomicity(sentence)[0],
+            atomicity_markers=_detect_atomicity(sentence)[1],
         ))
     return claims
 
@@ -175,6 +201,7 @@ def build_evidence_passages(
             passages.append(EvidencePassage(
                 evidence_id=f"E{len(passages) + 1}",
                 source_id=source.source_id,
+                source_type=source.source_type,
                 text=segment[:max_chars_per_passage],
                 location=f"sentence:{index}",
                 source_url=source.url,
@@ -261,6 +288,7 @@ def retrieve_claim_evidence_passages(
                 passages.append(EvidencePassage(
                     evidence_id=f"E{len(passages) + 1}",
                     source_id=source.source_id,
+                    source_type=source.source_type,
                     text=item["text"][:2000],
                     location=f"sentence:{item.get('segment_index', 0) + 1}",
                     source_url=source.url,
