@@ -307,3 +307,19 @@ Follow-up changes:
 - Add regressions for non-official source scope and truncated same-source passages.
 
 This is a conservative heuristic, not a complete language parser. It does not establish that every passage is complete or that every authority-scope expression is detected. Re-run CI and the two local Ollama scenarios before accepting the behavior.
+
+
+### Compound-claim partial-support guard (2026-12-02)
+
+A live Windows/Ollama run exposed that a compound Claim could be marked `supported` when only one of its component passages received a pairwise `supports` label. Because semantic joint entailment previously considered only baseline-`insufficient` Claims, this partial support bypassed the joint review entirely.
+
+Follow-up change:
+- For heuristic `compound` Claims whose deterministic baseline is `supported` or `insufficient`, collect both pairwise-supporting and pairwise-insufficient evidence IDs (excluding known duplicate groups) as joint-review candidates.
+- Downgrade a compound Claim with pairwise-only support to `insufficient` pending joint review.
+- Require at least two distinct evidence IDs and the existing cross-source or opt-in same-source eligibility rules before semantic review.
+- A validated joint `supports` result may restore `supported`; an `insufficient` result or model/audit failure leaves the Claim insufficient. No automatic promotion occurs on failure.
+- Preserve the existing pairwise labels and evidence provenance; the claim-level status now reflects the need to establish all parts of a compound assertion.
+
+Regression: `test_compound_pairwise_support_requires_joint_entailment` simulates one pairwise-supported and one insufficient passage, then verifies that joint insufficiency keeps the compound Claim at `insufficient`.
+
+Validation is pending CI and a local Ollama rerun. This is a conservative heuristic dependent on atomicity hints; it is not a complete atomic-claim decomposition system.
