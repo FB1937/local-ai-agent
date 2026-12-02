@@ -103,11 +103,13 @@ def _apply(
     passages: dict,
     *,
     allow_same_source_joint_entailment: bool = False,
+    allowed_evidence_ids: list[str] | None = None,
 ) -> ClaimEvidenceSynthesis:
     if not assessment.assessed or assessment.relation not in {"supports", "contradicts"}:
         return baseline
     selected = list(dict.fromkeys(assessment.evidence_ids))
-    if len(selected) < 2 or not set(selected).issubset(set(_eligible_ids(baseline))):
+    eligible_ids = allowed_evidence_ids if allowed_evidence_ids is not None else _eligible_ids(baseline)
+    if len(selected) < 2 or not set(selected).issubset(set(eligible_ids)):
         return baseline
     source_count = _independent_source_count(selected, passages)
     if source_count < 2:
@@ -212,10 +214,35 @@ def synthesize_claim_evidence_semantically(
     assessments, assessed, unassessed, skipped = [], 0, 0, 0
     same_source_joint_count = 0
     for item in baseline.claims:
-        ids = _eligible_ids(item)
-        if item.status != "insufficient" or len(ids) < 2:
-            continue
         claim = claims.get(item.claim_id)
+        is_compound = claim is not None and claim.atomicity == "compound"
+        candidate_baseline = item
+        if is_compound and item.status in {"supported", "insufficient"}:
+            # A pairwise support label may cover only one clause of a compound
+            # claim. Require a bounded joint-entailment check before retaining
+            # claim-level support; on skip/failure remain conservative.
+            duplicate_ids = {value for group in item.duplicate_groups for value in group}
+            ids = list(dict.fromkeys(
+                item.supporting_evidence_ids + item.insufficient_evidence_ids
+            ))
+            ids = [evidence_id for evidence_id in ids if evidence_id not in duplicate_ids]
+            candidate_baseline = item.model_copy(update={
+                "status": "insufficient",
+                "reason": (
+                    "복합 Claim은 개별 근거 하나의 지지만으로 전체 주장을 확정하지 않고 "
+                    "복수 근거의 공동 함의를 확인해야 합니다."
+                ),
+            })
+            if item.status == "supported":
+                updated[item.claim_id] = candidate_baseline
+        else:
+            ids = _eligible_ids(item)
+            if item.status != "insufficient":
+                continue
+        if len(ids) < 2:
+            if is_compound:
+                skipped += 1
+            continue
         source_count = _independent_source_count(ids, passages)
         # Cross-source corroboration remains the default. Same-source premise
         # composition is opt-in and restricted to claims flagged as compound;
@@ -293,8 +320,9 @@ def synthesize_claim_evidence_semantically(
                 reason=analyst_reason,
             )
             updated[item.claim_id] = _apply(
-                item, assessment, passages,
+                candidate_baseline, assessment, passages,
                 allow_same_source_joint_entailment=allow_same_source_joint_entailment,
+                allowed_evidence_ids=ids,
             )
             if (
                 updated[item.claim_id].status in {"supported", "contradicted"}
